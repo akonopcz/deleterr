@@ -24,6 +24,7 @@ from app.media_cleaner import (
     WatchDataError,
     archive_delete_library,
     collection_info,
+    item_leaving_soon_deadline,
     keeps_arr_entry,
     moves_to_archive,
     parse_leaving_soon_duration,
@@ -36,6 +37,7 @@ from app.modules.plex_watchlist import PlexWatchlistError
 from app.modules.trakt import TraktError
 from app.modules.notifications import NotificationManager, RunResult, DeletedItem, LibraryFailure
 from app.modules.tautulli import TautulliApiError
+from app.run_history import RunHistory, write_run
 from app.state import (
     StateManager,
     leaving_soon_state_key,
@@ -102,10 +104,12 @@ def release_instance_lock():
 
 class Deleterr:
     report = None  # a DryRunReport when a dry run report was asked for
+    history = None  # a RunHistory on every other run; it records and changes nothing
 
     def __init__(self, config, report=None):
         self.config = config
         self.report = report
+        self.history = RunHistory() if report is None else None
 
         # Initialize media server for leaving_soon feature
         ssl_verify = config.settings.get("ssl_verify", False)
@@ -116,7 +120,7 @@ class Deleterr:
         )
 
         self.media_cleaner = MediaCleaner(config, media_server=self.media_server)
-        self.media_cleaner.report = report
+        self.media_cleaner.report = self._recorder
         self.state_manager = StateManager()
         self.notifications = NotificationManager(config)
         self.run_result = RunResult(
@@ -149,7 +153,42 @@ class Deleterr:
 
         # Send notification after all processing. A report run only reports.
         if self.report is None:
+            self._store_history()
             self._send_notification()
+
+    @property
+    def _recorder(self):
+        return self.report if self.report is not None else self.history
+
+    def _store_history(self):
+        """Keep a report of this run. Never raises."""
+        try:
+            data = self.history.to_run(self.run_result, self.library_failures)
+        except Exception as e:
+            logger.warning(f"Failed to build the run report: {e}")
+            return
+        write_run(data, self.run_result.start_time)
+
+    def _record_leaving(self, library, plex_items, foreign_plex_items):
+        """Note what sits in Leaving Soon after this run, and until when. Never raises."""
+        if self.history is None:
+            return
+        try:
+            foreign = {str(item.ratingKey) for item in foreign_plex_items or []}
+            tagged_dates = self.state_manager.get_tagged_dates(self._leaving_soon_state_key(library))
+            duration = library["leaving_soon"].get("duration")
+            schedule = self.config.settings.get("scheduler", {}).get("schedule")
+            for item in plex_items or []:
+                key = str(item.ratingKey)
+                if key in foreign:
+                    continue
+                tagged_at = datetime.fromisoformat(tagged_dates[key]) if key in tagged_dates else None
+                self.history.leaving(
+                    library.get("name", "Unknown"), item,
+                    item_leaving_soon_deadline(duration, schedule, tagged_at),
+                )
+        except Exception as e:
+            logger.warning(f"Failed to record Leaving Soon titles for the run report: {e}")
 
     def _get_death_row_items(self, library, plex_library):
         """
@@ -1714,8 +1753,8 @@ class Deleterr:
         else:
             logger.error(message)
         self.libraries_failed += 1
-        if self.report is not None:
-            self.report.discard(library_name)
+        if self._recorder is not None:
+            self._recorder.discard(library_name)
         if isinstance(error, ConfigurationError):
             self.configuration_failures = getattr(self, "configuration_failures", 0) + 1
         self.library_failures.append((library_name, message))
@@ -1755,6 +1794,7 @@ class Deleterr:
                 self._refresh_waiting_days_left_labels(
                     archive, prior_death_row, foreign
                 )
+                self._record_leaving(archive, prior_death_row, foreign)
         elif media_type == "movie":
             archive_space, archive_deleted, archive_preview = self.media_cleaner.process_library_movies(
                 archive, media_instance
@@ -1828,7 +1868,7 @@ class Deleterr:
             self.run_result.add_deleted(factory(item, library_name, instance_name))
 
     def _report_library_actions(self, library, media_type, instance, moved, deleted, preview):
-        self.report.add_library(library, media_type, instance, deleted, preview, moved=moved)
+        self._recorder.add_library(library, media_type, instance, deleted, preview, moved=moved)
 
     def _preview_for_report(self, preview, archive_preview):
         """Include archive-stage previews in the dry-run report.
@@ -1912,11 +1952,12 @@ class Deleterr:
                         self._refresh_waiting_days_left_labels(
                             library, prior_death_row, foreign
                         )
+                        self._record_leaving(library, prior_death_row, foreign)
                     elif not leaving_soon_config:
                         # Normal flow: preview items will be deleted on next run
                         all_preview.extend(preview)
 
-                    if self.report is not None:
+                    if self._recorder is not None:
                         self._report_library_actions(
                             library, "movie", name, moved, deleted,
                             self._preview_for_report(preview, archive_preview),
@@ -2021,11 +2062,12 @@ class Deleterr:
                         self._refresh_waiting_days_left_labels(
                             library, prior_death_row, foreign
                         )
+                        self._record_leaving(library, prior_death_row, foreign)
                     elif not leaving_soon_config:
                         # Normal flow: preview items will be deleted on next run
                         all_preview.extend(preview)
 
-                    if self.report is not None:
+                    if self._recorder is not None:
                         self._report_library_actions(
                             library, "show", name, moved, deleted,
                             self._preview_for_report(preview, archive_preview),
@@ -2251,6 +2293,7 @@ class Deleterr:
             )
         else:
             self.state_manager.cleanup_library(state_key, active_keys)
+            self._record_leaving(library, current_death_row, foreign_plex_items)
 
         self._sync_confirmed_days_left_labels(
             library,

@@ -72,3 +72,9 @@ def setup_justwatch_proxy_for_integration(request):
     if "integration" in markexpr:
         os.environ["JUSTWATCH_API_URL"] = f"{JUSTWATCH_PROXY_URL}/graphql"
         print(f"\nJustWatch proxy enabled: {JUSTWATCH_PROXY_URL}/graphql")
+
+
+@pytest.fixture(autouse=True)
+def _run_reports_in_tmp(tmp_path_factory, monkeypatch):
+    """Runs store a report. Keep that out of a real /config."""
+    monkeypatch.setattr("app.run_history.HISTORY_DIR", str(tmp_path_factory.mktemp("history") / "reports"))
