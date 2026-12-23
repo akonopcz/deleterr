@@ -1,0 +1,20 @@
+{% macro name(entry) %}{{ entry.title or "Untitled" }}{% if entry.year %} <span class="soft">({{ entry.year }})</span>{% endif %}{% endmacro %}
+
+{% macro failures(run) %}
+{% if run.failed_libraries %}
+<div class="alert">
+  {% for library in run.failed_libraries %}<p><strong>{{ library.name }} failed.</strong> {{ library.message }}</p>{% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro board(days) %}
+{% for day in days %}
+<div class="day">
+  <div><h3>{{ day.label }}</h3>{% if day.date %}<span class="soft">{{ day.date }}</span>{% endif %}</div>
+  <ul>{% for entry in day.titles %}<li><span>{{ name(entry) }}</span><span class="soft">{{ entry.library }}</span></li>{% endfor %}</ul>
+</div>
+{% endfor %}
+{% endmacro %}
+
+{% macro status(run) %}{{ {"success": "Finished", "partial": "Partly failed", "failed": "Failed"}.get(run.status, run.status) }}{% if run.dry_run %}, dry run{% endif %}{% endmacro %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% block title %}Run {{ run.started_at | when }} - Deleterr{% endblock %}
+{% block status %}<span class="soft">{{ parts.status(run) }}</span>{% endblock %}
+
+{% macro actions(items) %}
+<div class="scroll">
+<table>
+  <thead><tr><th>Title</th><th>Library</th><th>Why</th><th>Size</th></tr></thead>
+  <tbody>
+  {% for item in items %}
+  <tr>
+    <td>{{ parts.name(item) }}</td><td>{{ item.library }}</td>
+    <td>{% for reason in item.matched %}<div>{{ reason.detail or reason.rule }}</div>{% else %}<span class="soft">Not recorded</span>{% endfor %}</td>
+    <td class="num">{{ item.size_bytes | size }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+
+{% block main %}
+<h1>Run of {{ run.started_at | when }}</h1>
+<p>{% if run.dry_run %}Dry run: nothing was changed. It would have deleted {{ run.deleted | length }} {{ "title" if run.deleted | length == 1 else "titles" }} and freed {{ freed | size }}.{% else %}Deleted {{ run.deleted | length }} {{ "title" if run.deleted | length == 1 else "titles" }} and freed {{ freed | size }}.{% endif %}</p>
+{{ parts.failures(run) }}
+
+{% if run.deleted %}<h2>{% if run.dry_run %}Would delete{% else %}Deleted{% endif %}</h2>{{ actions(run.deleted) }}{% endif %}
+{% if run.moved %}<h2>{% if run.dry_run %}Would move to the archive{% else %}Moved to the archive{% endif %}</h2>{{ actions(run.moved) }}{% endif %}
+
+{% if days %}
+<h2>Leaving soon after this run</h2>
+<section class="board">{{ parts.board(days) }}</section>
+{% endif %}
+
+{% for library in run.libraries if library.next_up and not library.leaving_soon %}
+<h2>Next in {{ library.name }}</h2>
+<ul>{% for entry in library.next_up %}<li>{{ parts.name(entry) }}</li>{% endfor %}</ul>
+{% endfor %}
+
+<h2>Kept</h2>
+{% for library in run.libraries %}{% for note in library.notes %}<p class="soft">{{ library.name }}: {{ note }}</p>{% endfor %}{% endfor %}
+{% if kept_total %}
+<form method="get" role="search">
+  <input type="search" name="q" value="{{ search }}" aria-label="Title" placeholder="Title">
+  <button>Find title</button>
+</form>
+{% for rule, titles in kept %}
+<details{% if search %} open{% endif %}>
+  <summary>{{ rule }} <span class="soft num">({{ titles | length }})</span></summary>
+  <ul class="kept">{% for entry in titles %}<li>{{ parts.name(entry) }}{% if entry.detail %}: {{ entry.detail }}{% endif %} <span class="soft">[{{ entry.library }}]</span></li>{% endfor %}</ul>
+</details>
+{% else %}<p>No kept title matches "{{ search }}".</p>{% endfor %}
+{% else %}<p>This run recorded no kept titles.</p>{% endif %}
+{% endblock %}

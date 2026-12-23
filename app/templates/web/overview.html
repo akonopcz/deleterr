@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_parts.html" as parts %}
+{% block status %}{% if latest %}<span class="soft">Last run {{ latest.started_at | when }}</span>{% endif %}{% endblock %}
+{% block main %}
+{% if not latest %}
+<h1>No runs yet</h1>
+<p>Deleterr stores a report after each run. Start one, then reload this page.</p>
+{% else %}
+{{ parts.failures(latest) }}
+<section class="board">
+  <h1>{% if latest.dry_run %}Would be leaving soon{% else %}Leaving soon{% endif %}</h1>
+  <p class="soft">{% if latest.dry_run %}The last run was a dry run, so nothing was tagged in Plex.{% else %}Watch a title before its date to keep it.{% endif %}</p>
+  {% if days %}{{ parts.board(days) }}{% else %}<p>Nothing is waiting to be removed.</p>{% endif %}
+</section>
+
+<h2>Runs</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th>Started</th><th>Result</th><th>Deleted</th><th class="space">Space freed</th></tr></thead>
+  <tbody>
+  {% for run in runs %}
+  <tr>
+    <td class="num"><a href="/runs/{{ run.id }}">{{ run.started_at | when }}</a></td>
+    <td>{{ parts.status(run) }}</td>
+    <td class="num">{{ run.deleted | length }}{% if run.dry_run and run.deleted %} <span class="soft">planned</span>{% endif %}</td>
+    <td class="space">
+      {% if run.dry_run %}<span class="soft">{% if run.freed %}Would free {{ run.freed | size }}{% else %}None{% endif %}</span>
+      {% else %}<div class="gauge"><svg aria-hidden="true"><rect width="{{ (100 * run.freed / most) | round(1) }}%" height="100%" rx="3"/></svg><span class="num">{{ run.freed | size }}</span></div>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}
